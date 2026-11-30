@@ -8,8 +8,10 @@ env\Scripts\activate
 pip install flask requests waitress numpy matplotlib
 
 ## Run
-python test_correctness.py dataset_real
+python test_correctness.py dataset_real 
+
 python bench.py --data dataset_real --nodes 6 --reps 10 --files apple --out test.json
+
 ./run_all.sh dataset_real
 
 The course dataset (50 files, 10 MB each) is in the dataset_real folder.
