@@ -15,11 +15,12 @@ def main():
     ap.add_argument("--reps", type=int, default=100); ap.add_argument("--data", default="dataset")
     ap.add_argument("--files", default="all", help="'all' or comma list of stems e.g. notes,archive")
     ap.add_argument("--placement", default="random"); ap.add_argument("--out", required=True)
+    ap.add_argument("--codec", default="raw")
     a = ap.parse_args()
     paths = sorted(glob.glob(f"{a.data}/*_v1.*"))
     if a.files != "all": paths = [p for p in paths if os.path.basename(p).split("_v1")[0] in a.files.split(",")]
     res = dict(config=vars(a), files={}); retries = 0
-    with Cluster(a.nodes, "/tmp/mp_bench", a.mode, a.rate, a.placement) as cl:
+    with Cluster(a.nodes, "/tmp/mp_bench", a.mode, a.rate, a.placement, a.codec) as cl:
         c = Client(rate_bps=a.rate or None); c_dl = Client()
         for p in paths:
             data = open(p, "rb").read(); stem, ext = os.path.basename(p).split("_v1")
@@ -42,9 +43,10 @@ def main():
                 else: raise RuntimeError("repeated failure")
                 c.delete(name)                                  # untimed cleanup
                 if rep >= 0: up.append(t1 - t0); down.append(t3 - t2)
-            res["files"][os.path.basename(p)] = dict(size=len(data), up_raw=up, down_raw=down,
+            res["files"][os.path.basename(p)] = dict(size=len(data), zsize=r.json().get("stored_size"), up_raw=up, down_raw=down,
                                                     up=summarize(up), down=summarize(down))
             print(f"N={a.nodes} {a.mode} R={a.rate:g} {stem+ext:12s} {len(data):>8d} B  up avg {st.fmean(up)*1e3:8.2f} ms  down avg {st.fmean(down)*1e3:8.2f} ms", flush=True)
     res["retries"] = retries
     json.dump(res, open(a.out, "w"))
 if __name__ == "__main__": main()
+    

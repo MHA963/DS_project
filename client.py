@@ -1,6 +1,6 @@
 """Tiny REST client used by tests and benchmarks (and usable from the shell)."""
 import sys, time, requests
-from common import throttled, LEAD_PORT
+from common import throttled, LEAD_PORT, decode
 
 class Client:
     def __init__(self, port=LEAD_PORT, rate_bps=None):
@@ -10,6 +10,8 @@ class Client:
         return r
     def retrieve(self, name, version=None):
         r = self.s.get(f"{self.base}/files/{name}", params={"version": version} if version else None, timeout=120)
+        if r.headers.get("X-Codec") == "zip":
+            r._content = decode(r.content, "zip")
         return r
     def delete(self, name): return self.s.delete(f"{self.base}/files/{name}")
 
