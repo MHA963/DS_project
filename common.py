@@ -1,10 +1,13 @@
 """Shared helpers: config, version parsing, throttled sending."""
-import re, time, hashlib
+import re, time, hashlib, zlib
+
 
 REPLICAS = 3                       # task 1: three full copies on three distinct nodes
 BASE_PORT = 8001                   # storage node i listens on BASE_PORT + i
 LEAD_PORT = 8000
 CHUNK = 64 * 1024
+
+ZLEVEL = 6                           # task 2: compression level for zlib
 
 # "report_v3.txt" -> ("report.txt", 3);  "report.txt" -> ("report.txt", None)
 _VER = re.compile(r"^(?P<stem>.*?)(?:_v(?P<ver>\d+))?(?P<ext>\.[^.]*)?$")
@@ -38,3 +41,10 @@ def throttled(data: bytes, rate_bps):
         d = due - time.perf_counter()
         if d > 0:
             time.sleep(d)
+
+
+# task 2: compress and decompress a file with zlib, measure time and compression ratio
+def encode(data, codec):
+    return zlib.compress(data, ZLEVEL) if codec == "zip" else data
+def decode(blob, codec):
+    return zlib.decompress(blob) if codec == "zip" else blob

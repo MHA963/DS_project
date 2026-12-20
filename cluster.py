@@ -4,8 +4,8 @@ from common import *
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 class Cluster:
-    def __init__(self, n, root, mode="parallel", rate_bps=0, placement="random"):
-        self.n, self.root, self.mode, self.rate, self.placement = n, root, mode, rate_bps, placement
+    def __init__(self, n, root, mode="parallel", rate_bps=0, placement="random", codec="raw"):
+        self.n, self.root, self.mode, self.rate, self.placement, self.codec = n, root, mode, rate_bps, placement, codec
         self.procs = []
     def start(self):
         shutil.rmtree(self.root, ignore_errors=True); os.makedirs(self.root)
@@ -13,7 +13,7 @@ class Cluster:
             self.procs.append(subprocess.Popen([sys.executable, "node.py", str(BASE_PORT + i), f"{self.root}/node{i}"],
                               cwd=HERE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         self.lead = subprocess.Popen([sys.executable, "lead.py", "--nodes", str(self.n), "--work", f"{self.root}/lead",
-                              "--mode", self.mode, "--rate", str(self.rate), "--placement", self.placement],
+                              "--mode", self.mode, "--rate", str(self.rate), "--placement", self.placement, "--codec", self.codec],
                               cwd=HERE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for port in [BASE_PORT + i for i in range(self.n)] + [LEAD_PORT]:
             for _ in range(100):

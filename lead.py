@@ -14,17 +14,18 @@ from common import *
 
 class Lead:
     def __init__(self, n_nodes, workdir, mode="parallel", rate_bps=None,
-                 placement="random", base_port=BASE_PORT, seed=None):
+                 placement="random", base_port=BASE_PORT, seed=None, codec="raw"):
         self.n, self.mode, self.rate, self.placement = n_nodes, mode, rate_bps, placement
         self.base_port = base_port
         self.rng = random.Random(seed)
         self.lock = threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=REPLICAS * 4)
         self.sess = threading.local()
+        self.codec = codec      # "raw" (Task 1), "zip" (Task 2) or "dedup" (Task 3) 
         os.makedirs(workdir, exist_ok=True)
         self.db = sqlite3.connect(os.path.join(workdir, "meta.db"), check_same_thread=False)
         self.db.execute("""CREATE TABLE IF NOT EXISTS files(
-            base TEXT, version INT, size INT, sha TEXT, nodes TEXT, PRIMARY KEY(base, version))""")
+            base TEXT, version INT, size INT, sha TEXT, nodes TEXT, zsize INT, codec TEXT, PRIMARY KEY(base, version))""")
         self.db.commit()
         # MinCopysets-style groups: split nodes into disjoint groups of REPLICAS (N divisible by 3)
         self.groups = [list(range(i, i + REPLICAS)) for i in range(0, n_nodes - n_nodes % REPLICAS, REPLICAS)]
@@ -55,29 +56,31 @@ class Lead:
         return node
 
     def store(self, filename, data):
+        blob = encode(data, self.codec) 
         base, ver = parse_name(filename)
+        
         with self.lock:
             cur = self.db.execute("SELECT MAX(version) FROM files WHERE base=?", (base,)).fetchone()[0]
             if ver is None: ver = (cur or 0) + 1
             elif self.db.execute("SELECT 1 FROM files WHERE base=? AND version=?", (base, ver)).fetchone():
                 return None, f"version {ver} of {base} already exists"
-        nodes, digest, key = self.choose_nodes(), sha256(data), blob_key(base, ver)
+        nodes, digest, key = self.choose_nodes(), sha256(blob), blob_key(base, ver)
         if self.mode == "sequential":
-            for nd in nodes: self._send(nd, key, data, digest)
+            for nd in nodes: self._send(nd, key, blob, digest)
         else:                                                # lead sends directly to each node, in parallel
-            for f in [self.pool.submit(self._send, nd, key, data, digest) for nd in nodes]: f.result()
+            for f in [self.pool.submit(self._send, nd, key, blob, digest) for nd in nodes]: f.result()
         with self.lock:                                      # commit metadata only after all 3 acks
-            self.db.execute("INSERT INTO files VALUES(?,?,?,?,?)", (base, ver, len(data), digest, json.dumps(nodes)))
+            self.db.execute("INSERT INTO files VALUES(?,?,?,?,?,?,?)",(base, ver, len(data), digest, json.dumps(nodes), len(blob), self.codec))
             self.db.commit()
-        return dict(base=base, version=ver, size=len(data), sha256=digest, nodes=nodes), None
+        return dict(base=base, version=ver, size=len(data), stored_size=len(blob), codec=self.codec, sha256=digest, nodes=nodes), None
 
     def lookup(self, name, version=None):
         base, v = parse_name(name)
         v = version if version is not None else v
-        q = "SELECT version,size,sha,nodes FROM files WHERE base=? " + ("AND version=?" if v is not None else "ORDER BY version DESC LIMIT 1")
+        q = "SELECT version,size,sha,nodes, zsize, codec FROM files WHERE base=? " + ("AND version=?" if v is not None else "ORDER BY version DESC LIMIT 1")
         row = self.db.execute(q, (base, v) if v is not None else (base,)).fetchone()
         if not row: return None
-        return dict(base=base, version=row[0], size=row[1], sha256=row[2], nodes=json.loads(row[3]))
+        return dict(base=base, version=row[0], size=row[1], sha256=row[2], nodes=json.loads(row[3]), codec=row[5], stored_size=row[4])
 
     def fetch(self, meta):
         order = meta["nodes"][:]; random.shuffle(order)      # spread read load over the replicas
@@ -120,7 +123,7 @@ def make_app(lead):
         data, nd = lead.fetch(meta)
         if data is None: return jsonify(error="all replicas unavailable"), 503
         return Response(throttled(data, lead.rate) if lead.rate else data, mimetype="application/octet-stream",
-                        headers={"X-Version": str(meta["version"]), "X-Served-By": str(nd)})
+                        headers={"X-Version": str(meta["version"]), "X-Served-By": str(nd), "X-Codec": meta["codec"]})
 
     @app.delete("/files/<path:name>")
     def delete(name): return jsonify(deleted=lead.delete(name))
@@ -135,6 +138,7 @@ if __name__ == "__main__":
     ap.add_argument("--nodes", type=int, default=6); ap.add_argument("--work", default="lead_data")
     ap.add_argument("--mode", default="parallel"); ap.add_argument("--rate", type=float, default=0)
     ap.add_argument("--placement", default="random"); ap.add_argument("--port", type=int, default=LEAD_PORT)
+    ap.add_argument("--codec", default="raw")
     a = ap.parse_args()
     from waitress import serve
-    serve(make_app(Lead(a.nodes, a.work, a.mode, a.rate or None, a.placement)), host="127.0.0.1", port=a.port, threads=16)
+    serve(make_app(Lead(a.nodes, a.work, a.mode, a.rate or None, a.placement, codec=a.codec)), host="127.0.0.1", port=a.port, threads=16)
