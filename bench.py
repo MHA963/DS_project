@@ -3,6 +3,8 @@ python bench.py --nodes 6 --mode parallel --rate 0 --reps 100 --files all --out 
 import argparse, glob, json, os, statistics as st, time
 from cluster import Cluster
 from client import Client
+import zlib, common
+import tempfile
 
 def summarize(xs):
     xs = sorted(xs); return dict(avg=st.fmean(xs), median=st.median(xs), min=xs[0], max=xs[-1],
@@ -20,7 +22,8 @@ def main():
     paths = sorted(glob.glob(f"{a.data}/*_v1.*"))
     if a.files != "all": paths = [p for p in paths if os.path.basename(p).split("_v1")[0] in a.files.split(",")]
     res = dict(config=vars(a), files={}); retries = 0
-    with Cluster(a.nodes, "/tmp/mp_bench", a.mode, a.rate, a.placement, a.codec) as cl:
+    workdir = tempfile.mkdtemp(prefix="mp_bench_")
+    with Cluster(a.nodes, workdir, a.mode, a.rate, a.placement, a.codec) as cl:
         c = Client(rate_bps=a.rate or None); c_dl = Client()
         for p in paths:
             data = open(p, "rb").read(); stem, ext = os.path.basename(p).split("_v1")
@@ -41,12 +44,37 @@ def main():
                         except Exception: pass
                         name = f"b{rep + 3}r{attempt}_{stem}_v1{ext}"
                 else: raise RuntimeError("repeated failure")
+
                 c.delete(name)                                  # untimed cleanup
                 if rep >= 0: up.append(t1 - t0); down.append(t3 - t2)
-            res["files"][os.path.basename(p)] = dict(size=len(data), zsize=r.json().get("stored_size"), up_raw=up, down_raw=down,
-                                                    up=summarize(up), down=summarize(down))
+
+            enc_raw, dec_raw = [], []
+            for rep in range(-3, a.reps):  # same 3 warm-ups
+                t0 = time.perf_counter()
+                blob = zlib.compress(data, common.ZLEVEL)
+                t1 = time.perf_counter()
+
+                restored = zlib.decompress(blob)
+                t2 = time.perf_counter()
+                assert restored == data
+
+                if rep >= 0:
+                    enc_raw.append(t1 - t0)
+                    dec_raw.append(t2 - t1)
+                    
+            res["files"][os.path.basename(p)] = dict(
+            size=len(data),
+            zsize=r.json().get("stored_size"),
+            up_raw=up,
+            down_raw=down,
+            compress_raw=enc_raw,
+            decompress_raw=dec_raw,
+            up=summarize(up),
+            down=summarize(down),
+            compress=summarize(enc_raw),
+            decompress=summarize(dec_raw),
+)
             print(f"N={a.nodes} {a.mode} R={a.rate:g} {stem+ext:12s} {len(data):>8d} B  up avg {st.fmean(up)*1e3:8.2f} ms  down avg {st.fmean(down)*1e3:8.2f} ms", flush=True)
     res["retries"] = retries
     json.dump(res, open(a.out, "w"))
 if __name__ == "__main__": main()
-    

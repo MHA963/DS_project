@@ -20,3 +20,9 @@ for M in parallel sequential; do python3 bench.py --data sweep --nodes 6 --mode 
 python3 bench.py --data sweep --nodes 24 --mode parallel --rate 400e6 --reps 100 --files $F --out results/R400_parallel_N24.json
 for M in parallel sequential; do python3 bench.py --data sweep --nodes 6 --mode $M --rate 100e6 --reps 100 --files s10000k --out results/R100_${M}_N6.json; done
 echo DONE
+# D. Task 2: ZIP compression, real dataset, 100 repetitions
+for N in 6 12 24; do
+    python3 bench.py --data "$D" --nodes "$N" --mode parallel \
+        --codec zip --reps 100 --files all \
+        --out "results/zip_par_N${N}.json"
+done
