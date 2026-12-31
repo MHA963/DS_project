@@ -1,5 +1,6 @@
 """Shared helpers: config, version parsing, throttled sending."""
-import re, time, hashlib, zlib
+import os, re, time, hashlib, zlib, tempfile
+import pyxdelta
 
 
 REPLICAS = 3                       # task 1: three full copies on three distinct nodes
@@ -48,3 +49,24 @@ def encode(data, codec):
     return zlib.compress(data, ZLEVEL) if codec == "zip" else data
 def decode(blob, codec):
     return zlib.decompress(blob) if codec == "zip" else blob
+
+
+# task 3: VCDIFF delta encoding/decoding via pyxdelta
+def xdelta_encode(src: bytes, target: bytes) -> bytes:
+    """Compute VCDIFF delta from src bytes to target bytes."""
+    with tempfile.TemporaryDirectory() as td:
+        sp, tp, dp = os.path.join(td, "src"), os.path.join(td, "tgt"), os.path.join(td, "delta")
+        with open(sp, "wb") as f: f.write(src)
+        with open(tp, "wb") as f: f.write(target)
+        pyxdelta.run(sp, tp, dp)
+        with open(dp, "rb") as f: return f.read()
+
+
+def xdelta_decode(src: bytes, delta: bytes) -> bytes:
+    """Reconstruct target bytes from src bytes and VCDIFF delta."""
+    with tempfile.TemporaryDirectory() as td:
+        sp, dp, op = os.path.join(td, "src"), os.path.join(td, "delta"), os.path.join(td, "out")
+        with open(sp, "wb") as f: f.write(src)
+        with open(dp, "wb") as f: f.write(delta)
+        pyxdelta.decode(sp, dp, op)
+        with open(op, "rb") as f: return f.read()
