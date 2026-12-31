@@ -69,6 +69,131 @@ for N, F in ((12, 3), (12, 4), (24, 4)):
         hit += any(p <= dead for p in place)
     mc[f"{N},{F}"] = hit / T
 out["loss"] = loss; out["mc"] = mc
+
+# ---- Task 2: ZIP results compared with Task 1 raw results
+task2 = {}
+R_task2 = 100e6
+
+for n in (6, 12, 24):
+    raw_files = L(f"real_par_N{n}")["files"]
+    zip_files = L(f"zip_par_N{n}")["files"]
+
+    # Make sure same fruit 
+    if set(raw_files) != set(zip_files):
+        raise ValueError(f"Raw and ZIP files do not match for N={n}")
+
+    # Combine the timing samples from all fruit files into pooled lists
+    raw_up = [x for f in raw_files.values() for x in f["up_raw"]]
+    raw_down = [x for f in raw_files.values() for x in f["down_raw"]]
+
+    zip_up = [x for f in zip_files.values() for x in f["up_raw"]]
+    zip_down = [x for f in zip_files.values() for x in f["down_raw"]]
+    zip_compress = [x for f in zip_files.values() for x in f["compress_raw"]]
+    zip_decompress = [x for f in zip_files.values() for x in f["decompress_raw"]]
+
+ 
+    expected_samples = 1000
+    sample_lists = (
+        raw_up, raw_down, zip_up, zip_down,
+        zip_compress, zip_decompress,
+    )
+    if any(len(samples) != expected_samples for samples in sample_lists):
+        raise ValueError(f"Unexpected number of samples for N={n}")
+
+    if sum(zip_compress) <= 0 or sum(zip_decompress) <= 0:
+        raise ValueError(f"Invalid codec timing totals for N={n}")
+
+    # Effective codec rates in bytes/second
+    R_enc = sum(
+        raw_files[fruit]["size"] * len(zip_files[fruit]["compress_raw"])
+        for fruit in raw_files
+    ) / sum(zip_compress)
+
+    R_dec = sum(raw_files[fruit]["size"] * len(zip_files[fruit]["decompress_raw"]) for fruit in raw_files)/ sum(zip_decompress)
+               
+    t0_up = out["fits"][f"par{n}_up"]["t0_ms"] / 1000
+    t0_down = out["fits"][f"par{n}_down"]["t0_ms"] / 1000
+
+    predicted_times = {}
+    for fruit in raw_files:
+        original_size = raw_files[fruit]["size"]     # original bytes
+        compressed_size = zip_files[fruit]["zsize"]    # compressed bytes
+
+        # Parallel upload: input transfer + replica transfer(s)
+        raw_up_pred = t0_up + 2 * 8 * original_size / R_task2
+        zip_up_pred = (
+            t0_up
+            + 8 * original_size / R_task2
+            + original_size / R_enc
+            + 8 * compressed_size / R_task2
+        )
+
+        # Download: one rate-limited lead-to-client transfer, then decode
+        raw_down_pred = t0_down + 8 * original_size / R_task2
+        zip_down_pred = (
+            t0_down
+            + 8 * compressed_size / R_task2
+            + original_size / R_dec
+        )
+
+        predicted_times[fruit] = {
+            "raw": {"up": raw_up_pred, "down": raw_down_pred},
+            "zip": {"up": zip_up_pred, "down": zip_down_pred},
+        }
+
+    predicted_gain = {
+        fruit: {
+            "up": predicted_times[fruit]["raw"]["up"] / predicted_times[fruit]["zip"]["up"],
+            "down": predicted_times[fruit]["raw"]["down"] / predicted_times[fruit]["zip"]["down"],
+        }
+        for fruit in raw_files
+    }
+    
+    sizes_by_fruit = {}
+    for fruit in raw_files:
+        sizes_by_fruit[fruit] = {
+            "original_size": raw_files[fruit]["size"],
+            "compressed_size": zip_files[fruit]["zsize"],
+        }
+
+    raw_up_stats = summ(raw_up)
+    raw_down_stats = summ(raw_down)
+    zip_up_stats = summ(zip_up)
+    zip_down_stats = summ(zip_down)
+
+    task2[str(n)] = {
+        "file_count": len(raw_files),
+        "sample_count": len(raw_up),
+        "raw": {
+            "up": raw_up_stats,
+            "down": raw_down_stats,
+        },
+        "zip": {
+            "up": zip_up_stats,
+            "down": zip_down_stats,
+            "compress": summ(zip_compress),
+            "decompress": summ(zip_decompress),
+        },
+        "sizes": sizes_by_fruit,
+        "measured_gain": {
+            "up": raw_up_stats["avg"] / zip_up_stats["avg"],
+            "down": raw_down_stats["avg"] / zip_down_stats["avg"],
+        },
+        # add compression ratio and percent saved
+        "compression_ratio": {fruit: raw_files[fruit]["size"] / zip_files[fruit]["zsize"] for fruit in raw_files},
+        "percent_saved": {fruit: (raw_files[fruit]["size"] - zip_files[fruit]["zsize"]) / raw_files[fruit]["size"] * 100 if raw_files[fruit]["size"] > 0 else None for fruit in raw_files},
+        
+        # add effective R_enc and R_dec estimates
+        "effective_R_enc": R_enc / 1000000,  # Convert to MB/s
+        "effective_R_dec": R_dec / 1000000,  # Convert to MB/s
+    
+        # add predicted times and gain for each fruit
+        "predicted_times": predicted_times,
+        "predicted_gain": predicted_gain,
+
+    }
+out["task2"] = task2
+
 json.dump(out, open("results/summary.json", "w"), indent=1)
 
 # ---------------- figures
@@ -103,5 +228,71 @@ for key, l in (("real_par_N6", "N=6"), ("real_par_N12", "N=12"), ("real_par_N24"
     d.append(np.array(L(key)["files"]["apple_v1.txt"]["up_raw"]) * 1e3); lab.append(l)
 ax.boxplot(d, tick_labels=lab, showfliers=True, flierprops=dict(ms=3)); ax.set_ylabel("upload time of a 10 MB file (ms)"); plt.tight_layout(); plt.savefig("figs/fig_box.png", dpi=200); plt.close()
 print(json.dumps({k: out[k] for k in ("fits", "slope_up_par6", "slope_up_seq6", "slope_up_par24", "slope_down_par6", "mc")}, indent=1))
+print(json.dumps(out["task2"], indent=2))
 for l in loss: print(l)
 for r in rows: print({k: (round(v, 1) if isinstance(v, float) else v) for k, v in r.items()})
+
+# task 2: size comparison of raw vs compressed files
+for n in (6, 12, 24):
+    size_data = task2[str(n)]["sizes"]
+    fruits = sorted(size_data)
+    labels = [fruit.replace("_v1.txt", "") for fruit in fruits]
+
+    raw_mb = [size_data[fruit]["original_size"] / 1_000_000 for fruit in fruits]
+    zip_mb = [size_data[fruit]["compressed_size"] / 1_000_000 for fruit in fruits]
+
+    fig, ax = plt.subplots(figsize=(10, 4))
+
+    ax.plot(labels, raw_mb, color="steelblue")
+    ax.set_title("Original file sizes")
+    ax.set_ylabel("Size (MB)")
+    ax.legend(["Original"])
+
+    ax.plot(labels, zip_mb, color="darkorange")
+    ax.set_title("zlib-compressed file sizes")
+    ax.set_ylabel("Size (MB)")
+    ax.legend(["Original", "zlib-compressed"])
+
+    fig.suptitle("Original and zlib-compressed sizes by fruit")
+
+    plt.tight_layout()
+    plt.savefig("figs/fig_raw_vs_compressed_size.png", dpi=200)
+    plt.close()
+
+
+# task 2: up/down time
+Ns = (6, 12, 24)
+x = np.arange(len(Ns))
+width = 0.38
+
+fig, axes = plt.subplots(1, 2, figsize=(10, 4.5))
+for ax, op, title in zip(axes, ("up", "down"), ("Upload", "Download")):
+    for codec, label, color, shift in (("raw", "Raw", "steelblue", -width / 2),
+                                       ("zip", "zlib", "darkorange", width / 2)):
+        stats = [task2[str(n)][codec][op] for n in Ns]
+        avg = np.array([s["avg"] for s in stats]) * 1e3
+        lo = np.array([s["min"] for s in stats]) * 1e3
+        hi = np.array([s["max"] for s in stats]) * 1e3
+        med = np.array([s["median"] for s in stats]) * 1e3
+
+        ax.bar(x + shift, avg, width, color=color, label=label)
+        ax.errorbar(x + shift, avg, yerr=[avg - lo, hi - avg], fmt="none",
+                    ecolor="black", capsize=4, lw=1)
+        for xpos, value in zip(x + shift, avg):
+            ax.annotate(f"{value:.0f}", (xpos, value), xytext=(4, 3),
+                        textcoords="offset points", fontsize=9, fontweight="bold")
+        ax.plot(x + shift, med, "D", color="black", ms=4,
+                label="Median" if codec == "zip" else None)
+
+    ax.set_title(title)
+    ax.set_xticks(x, [f"N={n}" for n in Ns])
+    ax.set_ylim(bottom=0)
+    ax.set_ylabel("Time (ms)")
+
+handles, labels = axes[0].get_legend_handles_labels()
+fig.legend(handles, labels, loc="lower center", ncol=3, frameon=False)
+fig.suptitle("Raw vs. zlib: average time (bars) and min-max (whiskers)\n"
+             "Unlimited loopback, 1,000 runs per bar (10 files x 100)")
+fig.tight_layout(rect=(0, 0.07, 1, 1))
+fig.savefig("figs/fig_up_down_times.png", dpi=200)
+plt.close(fig)
