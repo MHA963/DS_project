@@ -149,6 +149,11 @@ for n in (6, 12, 24):
         for fruit in raw_files
     }
     
+    predicted_gain_mean = {
+        "up": st.fmean(gain["up"] for gain in predicted_gain.values()),
+        "down": st.fmean(gain["down"] for gain in predicted_gain.values()),
+    }
+    
     sizes_by_fruit = {}
     for fruit in raw_files:
         sizes_by_fruit[fruit] = {
@@ -175,6 +180,17 @@ for n in (6, 12, 24):
             "decompress": summ(zip_decompress),
         },
         "sizes": sizes_by_fruit,
+
+        "mean_times": {
+            "raw": {
+                "up": raw_up_stats["avg"],
+                "down": raw_down_stats["avg"],
+            },
+            "zip": {
+                "up": zip_up_stats["avg"],
+                "down": zip_down_stats["avg"],
+            },
+        },
         "measured_gain": {
             "up": raw_up_stats["avg"] / zip_up_stats["avg"],
             "down": raw_down_stats["avg"] / zip_down_stats["avg"],
@@ -190,7 +206,18 @@ for n in (6, 12, 24):
         # add predicted times and gain for each fruit
         "predicted_times": predicted_times,
         "predicted_gain": predicted_gain,
+        "predicted_gain_mean": predicted_gain_mean,
 
+        "predicted_gain_pooled": {
+            "up": (
+                sum(predicted_times[f]["raw"]["up"] for f in raw_files)
+                / sum(predicted_times[f]["zip"]["up"] for f in raw_files)
+            ),
+            "down": (
+                sum(predicted_times[f]["raw"]["down"] for f in raw_files)
+                / sum(predicted_times[f]["zip"]["down"] for f in raw_files)
+            ),
+        },
     }
 out["task2"] = task2
 
