@@ -4,10 +4,12 @@ from cluster import Cluster
 from client import Client
 from common import *
 
-def run(data_dir="dataset", n=6):
-    import sys; data_dir = sys.argv[1] if len(sys.argv) > 1 else data_dir
+def run(data_dir="dataset", n=6, codec="raw"):
+    import sys
+    if len(sys.argv) > 1 and data_dir == "dataset": data_dir = sys.argv[1]
+    if len(sys.argv) > 2 and codec == "raw": codec = sys.argv[2]
     files = sorted(glob.glob(f"{data_dir}/*_v*"))
-    with Cluster(n, "/tmp/mp_test") as cl:
+    with Cluster(n, "/tmp/mp_test", codec=codec) as cl:
         c = Client(); results = []
         def check(name, ok): results.append((name, ok)); print(("PASS " if ok else "FAIL ") + name)
         # 1. store all 50 files (5 versions each, in order)
@@ -18,12 +20,22 @@ def run(data_dir="dataset", n=6):
         NF = len(files)
         check(f"all {NF} files stored (HTTP 201)", len(placed) == NF)
         check("each file on exactly 3 distinct nodes", all(len(set(m["nodes"])) == 3 for m in placed.values()))
-        # physical check: 3 copies on disk, byte-identical
+        # physical check: 3 copies on disk, byte-identical (and decode/size check for compressed/delta codecs)
         ok = True
         for name, m in placed.items():
             copies = [open(f"/tmp/mp_test/node{nd}/{blob_key(m['base'], m['version'])}", "rb").read() for nd in m["nodes"]]
-            ok &= all(x == open(f"{data_dir}/{name}", "rb").read() for x in copies)
-        check("3 byte-identical copies physically on disk", ok)
+            ok &= all(x == copies[0] for x in copies)
+            orig = open(f"{data_dir}/{name}", "rb").read()
+            if codec == "raw":
+                ok &= (copies[0] == orig)
+            elif codec == "zip":
+                ok &= (decode(copies[0], "zip") == orig and len(copies[0]) < len(orig))
+            elif codec in ("delta_v1", "delta_prev", "delta"):
+                if m["version"] == 1:
+                    ok &= (copies[0] == orig)
+                else:
+                    ok &= (len(copies[0]) < len(orig))
+        check(f"3 byte-identical copies physically on disk (codec={codec})", ok)
         total = sum(len(glob.glob(f"/tmp/mp_test/node{i}/*__v*")) for i in range(n))
         check(f"storage overhead = 3x ({3*NF} blobs for {NF} files)", total == 3 * NF)
         # 2. retrieve latest = v5
