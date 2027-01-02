@@ -1,6 +1,6 @@
 ﻿# Distributed Storage Mini-Project
 
-Task 1: a replicated, versioned file store. Each file is stored as 3 full copies on 3 different nodes out of N = 6, 12 or 24. The lead node offers a Flask REST interface and keeps its metadata in SQLite.
+Distributed storage mini-project: a replicated, versioned file store. Each file is stored as 3 full copies on 3 different nodes out of N = 6, 12 or 24. The lead node offers a Flask REST interface and keeps its metadata in SQLite. The benchmark workflow covers raw storage (Task 1), zlib compression (Task 2), and delta compression (Task 3).
 
 ## Setup
 python -m venv env
@@ -19,5 +19,5 @@ The course dataset (50 files, 10 MB each) is in the dataset_real folder.
 ## Files
 - common.py, node.py, lead.py, cluster.py, client.py: the system
 - test_correctness.py: functional tests
-- bench.py, run_all.sh, analysis.py: benchmarks and figures
+- bench.py, run_all.sh, analysis.py: benchmarks, summaries, and figures. Task 2 benchmarks ZIP on the ten v1 fruit files; Task 3 benchmarks the apple version series v1-v5 with delta codecs.
 - results/, figs/: measurements from the report

@@ -82,6 +82,16 @@ for n in (6, 12, 24):
     if set(raw_files) != set(zip_files):
         raise ValueError(f"Raw and ZIP files do not match for N={n}")
 
+    missing_codec_timings = [
+        fruit for fruit, record in zip_files.items()
+        if "compress_raw" not in record or "decompress_raw" not in record
+    ]
+    if missing_codec_timings:
+        raise ValueError(
+            f"ZIP results for N={n} lack codec timings; rerun the ZIP benchmark "
+            f"with the updated bench.py (missing for {', '.join(missing_codec_timings)})"
+        )
+
     # Combine the timing samples from all fruit files into pooled lists
     raw_up = [x for f in raw_files.values() for x in f["up_raw"]]
     raw_down = [x for f in raw_files.values() for x in f["down_raw"]]
@@ -322,4 +332,29 @@ fig.suptitle("Raw vs. zlib: average time (bars) and min-max (whiskers)\n"
              "Unlimited loopback, 1,000 runs per bar (10 files x 100)")
 fig.tight_layout(rect=(0, 0.07, 1, 1))
 fig.savefig("figs/fig_up_down_times.png", dpi=200)
+plt.close(fig)
+
+# Task 3: stored blob sizes for the five apple versions
+task3_delta_v1 = L("task3_v1_apple_N6")["files"]
+task3_delta_prev = L("task3_prev_apple_N6")["files"]
+task3_versions = [f"apple_v{i}.txt" for i in range(1, 6)]
+
+if set(task3_delta_v1) != set(task3_versions) or set(task3_delta_prev) != set(task3_versions):
+    raise ValueError("Task 3 apple benchmark results must contain versions v1 through v5")
+
+version_labels = [f"v{i}" for i in range(1, 6)]
+raw_mb = [task3_delta_v1[name]["size"] / 1_000_000 for name in task3_versions]
+delta_v1_mb = [task3_delta_v1[name]["zsize"] / 1_000_000 for name in task3_versions]
+delta_prev_mb = [task3_delta_prev[name]["zsize"] / 1_000_000 for name in task3_versions]
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.plot(version_labels, raw_mb, marker="o", label="Raw")
+ax.plot(version_labels, delta_v1_mb, marker="^", label="delta_v1 (base v1)")
+ax.plot(version_labels, delta_prev_mb, marker="D", label="delta_prev (previous version)")
+ax.set_title("Stored blob size across apple versions")
+ax.set_xlabel("File version")
+ax.set_ylabel("Stored blob size (MB)")
+ax.legend(frameon=False)
+plt.tight_layout()
+plt.savefig("figs/fig_task3_sizes.png", dpi=200)
 plt.close(fig)
